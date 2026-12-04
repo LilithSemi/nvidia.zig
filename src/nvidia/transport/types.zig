@@ -1,5 +1,5 @@
 //! Shared, OS-agnostic types used by both the Client (rm.zig) and every
-//! Transport backend (transport/linux.zig, transport/freestanding.zig). These
+//! Transport backend (transport/kernel.zig, transport/freestanding.zig). These
 //! describe RM objects and CPU/GPU mappings independent of how the bytes are
 //! actually moved to the kernel/hardware.
 

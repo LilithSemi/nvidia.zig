@@ -12,6 +12,10 @@
             .url = "git+https://git.lilithsemi.com/LilithSemi/conduit#ee4577536650baccafef031bfd6805df2a396f3f",
             .hash = "conduit-0.1.0-R_mFrINSBQDBumznUsVwExYHXxmSKd_o7ensGtl0UwEI",
         },
+        .darwin = .{
+            .url = "git+https://git.lilithsemi.com/LilithSemi/darwin.zig#f5f0424ac18a8b65bc64581226ea5968d8c1783c",
+            .hash = "darwin-0.1.0-HUb5hhEuAwDQS_1C6iBQ8YZpqQeh-UtWt3Fpja1KYqcV",
+        },
     },
     .paths = .{ "build.zig.zon", "build.zig", "src", "examples" },
 }

@@ -10,6 +10,12 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
 
+    // The raw Darwin syscall layer, imported only by macOS targets.
+    if (target.result.os.tag == .macos) {
+        const darwin_dep = b.dependency("darwin", .{ .target = target, .optimize = optimize });
+        root_module.addImport("darwin", darwin_dep.module("darwin"));
+    }
+
     // conduit (device discovery + MMIO) for the PCI enumeration in nvidia-info:
     // /sys on Linux, EFI_PCI_IO on UEFI. Only the example module imports it;
     // Zig's lazy analysis pulls in just the OS-specific backend the referenced
@@ -27,16 +33,21 @@ pub fn build(b: *std.Build) void {
     });
     const uefi_module = uefi_dep.module("uefi");
 
+    const tests = b.addTest(.{ .root_module = root_module });
     const test_step = b.step("test", "Run nvidia subproject tests");
-    test_step.dependOn(&b.addRunArtifact(b.addTest(.{
-        .root_module = root_module,
-    })).step);
+    test_step.dependOn(&b.addRunArtifact(tests).step);
+
+    // Compiles the library and its tests without running them, for cross targets.
+    const check_step = b.step("check", "Compile the nvidia module and tests without running");
+    check_step.dependOn(&tests.step);
 
     // The single dual-target nvidia-info probe (parity with asahi-info):
     //   * Linux -> a normal executable "nvidia-info" in bin/ (the kernel-RM probe).
     //   * UEFI  -> a UEFI application named BOOTAA64/BOOTX64 by arch, installed to
     //     EFI/BOOT/ (the baremetal milestone-1 PCI + BAR0 + chip-id probe).
     const is_uefi = target.result.os.tag == .uefi;
+    const has_probe = is_uefi or target.result.os.tag == .linux or target.result.os.tag == .macos;
+    if (!has_probe) return;
 
     const exe_name = if (is_uefi) switch (target.result.cpu.arch) {
         .x86_64 => "BOOTX64",
@@ -50,6 +61,8 @@ pub fn build(b: *std.Build) void {
             .root_source_file = b.path("examples/nvidia-info.zig"),
             .target = target,
             .optimize = optimize,
+            // dyld needs a libSystem load command. The probe still issues raw syscalls.
+            .link_libc = if (target.result.os.tag == .macos) true else null,
             .imports = &.{
                 .{ .name = "nvidia", .module = root_module },
                 .{ .name = "conduit", .module = conduit_module },

@@ -104,7 +104,7 @@ fn linuxMain(init: std.process.Init.Minimal) void {
 
     // PCI identity via conduit's /sys backend (no root, addresses only). The RM
     // above is the authoritative device; this adds the bus geometry + BAR map.
-    printPciIdentity(lw);
+    if (builtin.os.tag == .linux) printPciIdentity(lw);
 
     // Parity stretch (asahi-info does a GEM roundtrip): a small sysmem alloc +
     // CPU map + write/readback. Reuses the existing RM Client - no new machinery.

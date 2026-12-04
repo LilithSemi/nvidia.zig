@@ -10,6 +10,7 @@ const ioctl = @import("../ioctl.zig");
 const sdk = @import("../sdk.zig");
 const version = @import("../version.zig");
 const types = @import("types.zig");
+const sys = @import("sys.zig");
 
 const Error = types.Error;
 const Device = types.Device;
@@ -21,7 +22,7 @@ const control_device = types.control_device;
 const owner_tag = types.owner_tag;
 
 pub const Transport = struct {
-    fd: std.posix.fd_t,
+    fd: sys.fd_t,
     /// Driver version, detected at open time.
     driver_version: version.Version,
     /// ABI generation selected from driver_version; switch on this for
@@ -33,13 +34,8 @@ pub const Transport = struct {
     /// Open /dev/nvidiactl and detect the driver version (so version-specific
     /// ABI can be selected before any further RM calls).
     pub fn open() Error!Transport {
-        const rc = std.os.linux.open(control_device, .{ .ACCMODE = .RDWR }, 0);
-        switch (std.os.linux.errno(rc)) {
-            .SUCCESS => {},
-            else => return error.OpenFailed,
-        }
-        const fd: std.posix.fd_t = @intCast(rc);
-        errdefer _ = std.os.linux.close(fd);
+        const fd = sys.open(control_device) catch return error.OpenFailed;
+        errdefer sys.close(fd);
 
         const params = try checkVersionFd(fd, sdk.RmApiVersion.CMD_QUERY, "");
         const end = std.mem.indexOfScalar(u8, &params.version_string, 0) orelse params.version_string.len;
@@ -48,7 +44,7 @@ pub const Transport = struct {
     }
 
     pub fn deinit(self: Transport) void {
-        _ = std.os.linux.close(self.fd);
+        sys.close(self.fd);
     }
 
     pub fn newHandle(self: *Transport) sdk.NvHandle {
@@ -103,15 +99,10 @@ pub const Transport = struct {
             // h_object_new (and status), so a retry must restart from the requested handle.
             p.status = 0;
             p.h_object_new = h_new;
-            const rc = std.os.linux.ioctl(self.fd, req, @intFromPtr(&p));
-            switch (std.os.linux.errno(rc)) {
-                .SUCCESS => {},
-                else => return error.IoctlFailed,
-            }
+            sys.ioctl(self.fd, req, @intFromPtr(&p)) catch return error.IoctlFailed;
             if (p.status == 0) return p.h_object_new;
             if (p.status != insufficient_resources or attempt >= 8) return error.RmAllocFailed;
-            var ts = std.os.linux.timespec{ .sec = 0, .nsec = @intCast(@as(u64, 200_000) << @intCast(@min(attempt, 7))) }; // 0.2ms .. ~25ms
-            _ = std.os.linux.nanosleep(&ts, &ts);
+            sys.sleepNs(@intCast(@as(u64, 200_000) << @intCast(@min(attempt, 7)))); // 0.2ms .. ~25ms
         }
     }
 
@@ -138,11 +129,7 @@ pub const Transport = struct {
             .status = 0,
         };
         const req = ioctl.iowr(ioctl.NV_ESC_RM_DUP_OBJECT, sdk.Os55Params);
-        const rc = std.os.linux.ioctl(self.fd, req, @intFromPtr(&p));
-        switch (std.os.linux.errno(rc)) {
-            .SUCCESS => {},
-            else => return error.IoctlFailed,
-        }
+        sys.ioctl(self.fd, req, @intFromPtr(&p)) catch return error.IoctlFailed;
         if (p.status != 0) return error.RmAllocFailed;
         return p.h_object;
     }
@@ -151,18 +138,14 @@ pub const Transport = struct {
     pub fn rmFree(self: *Transport, h_root: sdk.NvHandle, h_parent: sdk.NvHandle, h_object: sdk.NvHandle) void {
         var p = sdk.Os00Params{ .h_root = h_root, .h_object_parent = h_parent, .h_object_old = h_object, .status = 0 };
         const req = ioctl.iowr(ioctl.NV_ESC_RM_FREE, sdk.Os00Params);
-        _ = std.os.linux.ioctl(self.fd, req, @intFromPtr(&p));
+        sys.ioctl(self.fd, req, @intFromPtr(&p)) catch {};
     }
 
     /// NV_ESC_CARD_INFO: enumerate the GPUs the driver knows about.
     fn cardInfo(self: *Transport) Error![sdk.NV_MAX_DEVICES]sdk.CardInfo {
         var cards: [sdk.NV_MAX_DEVICES]sdk.CardInfo = @splat(std.mem.zeroes(sdk.CardInfo));
-        const req = std.os.linux.IOCTL.IOWR(ioctl.NV_IOCTL_MAGIC, @intCast(ioctl.NV_ESC_CARD_INFO), [sdk.NV_MAX_DEVICES]sdk.CardInfo);
-        const rc = std.os.linux.ioctl(self.fd, req, @intFromPtr(&cards));
-        switch (std.os.linux.errno(rc)) {
-            .SUCCESS => {},
-            else => return error.IoctlFailed,
-        }
+        const req = ioctl.iowr(ioctl.NV_ESC_CARD_INFO, [sdk.NV_MAX_DEVICES]sdk.CardInfo);
+        sys.ioctl(self.fd, req, @intFromPtr(&cards)) catch return error.IoctlFailed;
         return cards;
     }
 
@@ -180,35 +163,22 @@ pub const Transport = struct {
     /// kernel reads size/4 ids; a trailing 0 terminates the list.
     fn attachGpu(self: *Transport, gpu_id: sdk.NvU32) Error!void {
         var ids = [_]sdk.NvU32{ gpu_id, 0 };
-        const req = std.os.linux.IOCTL.IOWR(ioctl.NV_IOCTL_MAGIC, @intCast(ioctl.NV_ESC_ATTACH_GPUS_TO_FD), [2]sdk.NvU32);
-        const rc = std.os.linux.ioctl(self.fd, req, @intFromPtr(&ids));
-        switch (std.os.linux.errno(rc)) {
-            .SUCCESS => {},
-            else => return error.IoctlFailed,
-        }
+        const req = ioctl.iowr(ioctl.NV_ESC_ATTACH_GPUS_TO_FD, [2]sdk.NvU32);
+        sys.ioctl(self.fd, req, @intFromPtr(&ids)) catch return error.IoctlFailed;
     }
 
     /// Open /dev/nvidia{minor} and NV_ESC_REGISTER_FD it against the control fd.
     /// Required before NV01_DEVICE_0 alloc is permitted (else INSUFFICIENT_PERMISSIONS).
-    fn openGpuNode(self: *Transport, minor: sdk.NvU32) Error!std.posix.fd_t {
+    fn openGpuNode(self: *Transport, minor: sdk.NvU32) Error!sys.fd_t {
         var buf: [32]u8 = undefined;
         const path = std.mem.printSentinel(&buf, "/dev/nvidia{d}", .{minor}, 0) catch return error.OpenFailed;
-        const rc = std.os.linux.open(path.ptr, .{ .ACCMODE = .RDWR }, 0);
-        switch (std.os.linux.errno(rc)) {
-            .SUCCESS => {},
-            else => return error.OpenFailed,
-        }
-        const node_fd: std.posix.fd_t = @intCast(rc);
+        const node_fd = sys.open(path.ptr) catch return error.OpenFailed;
         var reg = sdk.RegisterFd{ .ctl_fd = self.fd };
-        const req = std.os.linux.IOCTL.IOWR(ioctl.NV_IOCTL_MAGIC, @intCast(ioctl.NV_ESC_REGISTER_FD), sdk.RegisterFd);
-        const reg_rc = std.os.linux.ioctl(node_fd, req, @intFromPtr(&reg));
-        switch (std.os.linux.errno(reg_rc)) {
-            .SUCCESS => {},
-            else => {
-                _ = std.os.linux.close(node_fd);
-                return error.IoctlFailed;
-            },
-        }
+        const req = ioctl.iowr(ioctl.NV_ESC_REGISTER_FD, sdk.RegisterFd);
+        sys.ioctl(node_fd, req, @intFromPtr(&reg)) catch {
+            sys.close(node_fd);
+            return error.IoctlFailed;
+        };
         return node_fd;
     }
 
@@ -232,7 +202,7 @@ pub const Transport = struct {
 
         // Register the per-GPU node and attach the GPU to the control fd.
         const node_fd = try self.openGpuNode(gpu.minor_number);
-        errdefer _ = std.os.linux.close(node_fd);
+        errdefer sys.close(node_fd);
         try self.attachGpu(gpu.gpu_id);
 
         // Root client (NV01_ROOT, no params). RM assigns + returns the handle.
@@ -265,22 +235,17 @@ pub const Transport = struct {
         self.rmFree(dev.client, dev.device, dev.subdevice);
         self.rmFree(dev.client, dev.client, dev.device);
         self.rmFree(0, 0, dev.client);
-        _ = std.os.linux.close(dev.node_fd);
+        sys.close(dev.node_fd);
     }
 
     /// Open a fresh fd dedicated to one mmap context. System memory maps via a
     /// new control-node fd; VRAM via a new device-node fd registered to the
     /// control fd. (The RM keeps ONE mmap context per fd, so each concurrent
     /// mapping needs its own.)
-    fn openMappingFd(self: *Transport, dev: Device, location: Memory.Location) Error!std.posix.fd_t {
+    fn openMappingFd(self: *Transport, dev: Device, location: Memory.Location) Error!sys.fd_t {
         switch (location) {
             .system, .system_wc => {
-                const rc = std.os.linux.open(control_device, .{ .ACCMODE = .RDWR }, 0);
-                switch (std.os.linux.errno(rc)) {
-                    .SUCCESS => {},
-                    else => return error.OpenFailed,
-                }
-                return @intCast(rc);
+                return sys.open(control_device) catch error.OpenFailed;
             },
             .vram => return self.openGpuNode(dev.minor),
         }
@@ -291,7 +256,7 @@ pub const Transport = struct {
     /// control node, VRAM via the device node. Supports many concurrent mappings.
     pub fn mapMemory(self: *Transport, dev: Device, mem: Memory) Error!Mapping {
         const fd = try self.openMappingFd(dev, mem.location);
-        errdefer _ = std.os.linux.close(fd);
+        errdefer sys.close(fd);
 
         var w = sdk.Nvos33WithFd{
             .params = .{
@@ -306,28 +271,19 @@ pub const Transport = struct {
             },
             .fd = fd,
         };
-        const req = std.os.linux.IOCTL.IOWR(ioctl.NV_IOCTL_MAGIC, @intCast(ioctl.NV_ESC_RM_MAP_MEMORY), sdk.Nvos33WithFd);
-        const rc = std.os.linux.ioctl(self.fd, req, @intFromPtr(&w));
-        switch (std.os.linux.errno(rc)) {
-            .SUCCESS => {},
-            else => return error.IoctlFailed,
-        }
+        const req = ioctl.iowr(ioctl.NV_ESC_RM_MAP_MEMORY, sdk.Nvos33WithFd);
+        sys.ioctl(self.fd, req, @intFromPtr(&w)) catch return error.IoctlFailed;
         if (w.params.status != 0) return error.MapFailed;
 
-        const m = std.os.linux.mmap(null, mem.size, .{ .READ = true, .WRITE = true }, .{ .TYPE = .SHARED }, fd, 0);
-        switch (std.os.linux.errno(m)) {
-            .SUCCESS => {},
-            else => return error.MapFailed,
-        }
-        const ptr: [*]u8 = @ptrFromInt(m);
+        const ptr = sys.mmapShared(fd, mem.size) catch return error.MapFailed;
         return .{ .bytes = ptr[0..mem.size], .fd = fd };
     }
 
     /// Unmap a mapping returned by mapMemory (and close its dedicated fd).
     pub fn unmapMemory(self: *Transport, mapping: Mapping) void {
         _ = self;
-        _ = std.os.linux.munmap(@ptrCast(mapping.bytes.ptr), mapping.bytes.len);
-        _ = std.os.linux.close(mapping.fd);
+        sys.munmap(mapping.bytes.ptr, mapping.bytes.len);
+        sys.close(mapping.fd);
     }
 
     /// NV_ESC_RM_CONTROL (NVOS54): invoke control `cmd` on `h_object` with the
@@ -343,8 +299,8 @@ pub const Transport = struct {
             .status = 0,
         };
         const req = ioctl.iowr(ioctl.NV_ESC_RM_CONTROL, sdk.Os54Params);
-        const rc = std.os.linux.ioctl(self.fd, req, @intFromPtr(&p));
-        try validateControlResponse(std.os.linux.errno(rc), p.status);
+        const ioctl_ok = if (sys.ioctl(self.fd, req, @intFromPtr(&p))) |_| true else |_| false;
+        try validateControlResponse(ioctl_ok, p.status);
     }
 
     /// Bind a physical memory object into `vaspace` at GPU virtual address
@@ -379,11 +335,7 @@ pub const Transport = struct {
             .status = 0,
         };
         const req = ioctl.iowr(ioctl.NV_ESC_RM_MAP_MEMORY_DMA, sdk.Os46Params);
-        const rc = std.os.linux.ioctl(self.fd, req, @intFromPtr(&p));
-        switch (std.os.linux.errno(rc)) {
-            .SUCCESS => {},
-            else => return error.IoctlFailed,
-        }
+        sys.ioctl(self.fd, req, @intFromPtr(&p)) catch return error.IoctlFailed;
         if (p.status != 0) return error.MapFailed;
         return .{ .virtual = virtual, .gpu_va = p.dma_offset, .size = mem.size };
     }
@@ -395,18 +347,18 @@ pub const Transport = struct {
     }
 };
 
-fn validateControlResponse(errno: std.os.linux.E, status: sdk.NvV32) Error!void {
-    if (errno != .SUCCESS) return error.IoctlFailed;
+fn validateControlResponse(ioctl_ok: bool, status: sdk.NvV32) Error!void {
+    if (!ioctl_ok) return error.IoctlFailed;
     if (status != 0) return error.ControlFailed;
 }
 
 test "control response reports ioctl and RM failures separately" {
-    try std.testing.expectError(error.IoctlFailed, validateControlResponse(.INVAL, 0));
-    try std.testing.expectError(error.ControlFailed, validateControlResponse(.SUCCESS, 1));
-    try validateControlResponse(.SUCCESS, 0);
+    try std.testing.expectError(error.IoctlFailed, validateControlResponse(false, 0));
+    try std.testing.expectError(error.ControlFailed, validateControlResponse(true, 1));
+    try validateControlResponse(true, 0);
 }
 
-fn checkVersionFd(fd: std.posix.fd_t, cmd: sdk.NvU32, ver: []const u8) Error!sdk.RmApiVersion {
+fn checkVersionFd(fd: sys.fd_t, cmd: sdk.NvU32, ver: []const u8) Error!sdk.RmApiVersion {
     var p = sdk.RmApiVersion{
         .cmd = cmd,
         .reply = 0,
@@ -415,10 +367,6 @@ fn checkVersionFd(fd: std.posix.fd_t, cmd: sdk.NvU32, ver: []const u8) Error!sdk
     const n = @min(ver.len, sdk.RmApiVersion.STRING_LENGTH - 1);
     @memcpy(p.version_string[0..n], ver[0..n]);
     const req = ioctl.iowr(ioctl.NV_ESC_CHECK_VERSION_STR, sdk.RmApiVersion);
-    const rc = std.os.linux.ioctl(fd, req, @intFromPtr(&p));
-    switch (std.os.linux.errno(rc)) {
-        .SUCCESS => {},
-        else => return error.IoctlFailed,
-    }
+    sys.ioctl(fd, req, @intFromPtr(&p)) catch return error.IoctlFailed;
     return p;
 }

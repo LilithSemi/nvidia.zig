@@ -24,6 +24,7 @@
       allSystems = [
         "x86_64-linux"
         "aarch64-linux"
+        "aarch64-darwin"
       ];
 
       flakeverConfig = flakever.lib.mkFlakever {
@@ -76,7 +77,7 @@
 
             zigDeps = pkgs.zig_0_17.fetchDeps {
               inherit (finalAttrs) src pname version;
-              hash = "sha256-1qjGFk3Vq16sbX6u2ZEZWKdtweilugIk30uirT4olnM=";
+              hash = "sha256-ycsviwWqWmobeMap5+GT3wdy4gySoJGKt3ii++5H3Bw=";
             };
 
             nativeBuildInputs = with pkgs; [

@@ -32,8 +32,10 @@ pub const NV_ESC_RM_MAP_MEMORY: u32 = 0x4E;
 pub const NV_ESC_RM_MAP_MEMORY_DMA: u32 = 0x57;
 pub const NV_ESC_RM_UNMAP_MEMORY_DMA: u32 = 0x58;
 
-/// Linux _IOWR(NV_IOCTL_MAGIC, nr, T) - the request value for a direct RM ioctl.
+/// _IOWR(NV_IOCTL_MAGIC, nr, T) - the request value for a direct RM ioctl. Darwin and
+/// Linux encode it the same way while T is smaller than 8192 bytes.
 pub fn iowr(nr: u32, comptime T: type) u32 {
+    comptime std.debug.assert(@sizeOf(T) < 0x2000);
     return std.os.linux.IOCTL.IOWR(NV_IOCTL_MAGIC, @intCast(nr), T);
 }
 
