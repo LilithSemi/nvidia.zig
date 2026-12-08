@@ -387,12 +387,25 @@ pub const TsgAllocParams = extern struct {
     b_vgpu_plugin: NvBool = 0,
 };
 
+/// NV_CHANNEL_GROUP_ALLOCATION_PARAMETERS in the 6xx open module: the 5xx layout
+/// plus three reserved trailing fields that callers leave at zero.
+pub const TsgAllocParams6xx = extern struct {
+    h_object_error: NvHandle = 0,
+    h_object_ecc_error: NvHandle = 0,
+    h_vaspace: NvHandle = 0,
+    engine_type: NvU32 = 0,
+    b_vgpu_plugin: NvBool = 0,
+    reserved: NvU32 = 0,
+    reserved2: NvHandle = 0,
+    internal_flags: NvU32 = 0,
+};
+
 /// NV_CHANNEL_ALLOC_PARAMS (alloc_channel.h) - the GPFIFO channel alloc params.
 ///
-/// VERSION-SPECIFIC (see version.Abi): this is the 595.71.05 layout. The latest
-/// open-gpu-kernel-modules inserts `hHandleVASpace` right after `hVASpace`;
-/// 595.71 has no such field. Using the wrong layout shifts every later field
-/// and the RM rejects the alloc with NV_ERR_INVALID_ARGUMENT.
+/// VERSION-SPECIFIC (see version.Abi): this is the 5xx layout (595.x). The 6xx
+/// open module inserts `hHandleVASpace` right after `hVASpace`, see
+/// ChannelAllocParams6xx. Using the wrong layout shifts every later field and the
+/// RM rejects the alloc with NV_ERR_INVALID_ARGUMENT.
 pub const ChannelAllocParams = extern struct {
     h_object_error: NvHandle = 0,
     h_object_buffer: NvHandle = 0,
@@ -401,6 +414,39 @@ pub const ChannelAllocParams = extern struct {
     flags: NvU32 = 0,
     h_context_share: NvHandle = 0,
     h_vaspace: NvHandle = 0,
+    h_userd_memory: [NV_MAX_SUBDEVICES]NvHandle = @splat(0),
+    userd_offset: [NV_MAX_SUBDEVICES]NvU64 align(8) = @splat(0),
+    engine_type: NvU32 = 0,
+    cid: NvU32 = 0,
+    sub_device_id: NvU32 = 0,
+    h_object_ecc_error: NvHandle = 0,
+    instance_mem: MemoryDescParams align(8) = .{},
+    userd_mem: MemoryDescParams align(8) = .{},
+    ramfc_mem: MemoryDescParams align(8) = .{},
+    mthdbuf_mem: MemoryDescParams align(8) = .{},
+    h_phys_channel_group: NvHandle = 0,
+    internal_flags: NvU32 = 0,
+    error_notifier_mem: MemoryDescParams align(8) = .{},
+    ecc_error_notifier_mem: MemoryDescParams align(8) = .{},
+    process_id: NvU32 = 0,
+    sub_process_id: NvU32 = 0,
+    encrypt_iv: [3]NvU32 = @splat(0),
+    decrypt_iv: [3]NvU32 = @splat(0),
+    hmac_nonce: [8]NvU32 = @splat(0),
+    tpc_config_id: NvU32 = 0,
+};
+
+/// NV_CHANNEL_ALLOC_PARAMS in the 6xx open module: the 5xx layout with
+/// `hHandleVASpace` (handle-based VA space, left at zero) after `hVASpace`.
+pub const ChannelAllocParams6xx = extern struct {
+    h_object_error: NvHandle = 0,
+    h_object_buffer: NvHandle = 0,
+    gp_fifo_offset: NvU64 align(8) = 0,
+    gp_fifo_entries: NvU32 = 0,
+    flags: NvU32 = 0,
+    h_context_share: NvHandle = 0,
+    h_vaspace: NvHandle = 0,
+    h_handle_vaspace: NvHandle = 0,
     h_userd_memory: [NV_MAX_SUBDEVICES]NvHandle = @splat(0),
     userd_offset: [NV_MAX_SUBDEVICES]NvU64 align(8) = @splat(0),
     engine_type: NvU32 = 0,
@@ -582,9 +628,15 @@ test "RM struct layouts match the NVIDIA ABI" {
     try std.testing.expectEqual(@as(usize, 48), @offsetOf(Os46Params, "dma_offset"));
     try std.testing.expectEqual(@as(usize, 24), @sizeOf(MemoryDescParams));
     try std.testing.expectEqual(@as(usize, 20), @sizeOf(TsgAllocParams));
-    // 595.71.05 channel params: 368 bytes (no hHandleVASpace).
+    try std.testing.expectEqual(@as(usize, 32), @sizeOf(TsgAllocParams6xx));
+    try std.testing.expectEqual(@as(usize, 20), @offsetOf(TsgAllocParams6xx, "reserved"));
+    // 5xx channel params: 368 bytes (no hHandleVASpace).
     try std.testing.expectEqual(@as(usize, 368), @sizeOf(ChannelAllocParams));
     try std.testing.expectEqual(@as(usize, 64), @offsetOf(ChannelAllocParams, "userd_offset"));
+    // 6xx adds one handle after h_vaspace, which also moves the 8-aligned userd_offset.
+    try std.testing.expectEqual(@as(usize, 376), @sizeOf(ChannelAllocParams6xx));
+    try std.testing.expectEqual(@as(usize, 72), @offsetOf(ChannelAllocParams6xx, "userd_offset"));
+    try std.testing.expectEqual(@offsetOf(ChannelAllocParams, "h_vaspace") + 4, @offsetOf(ChannelAllocParams6xx, "h_handle_vaspace"));
     try std.testing.expectEqual(@as(usize, 4), @sizeOf(ChannelBindParams));
     try std.testing.expectEqual(@as(usize, 3), @sizeOf(GpfifoScheduleParams));
     try std.testing.expectEqual(@as(usize, 28), @sizeOf(Os55Params));

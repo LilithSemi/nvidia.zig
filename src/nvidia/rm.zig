@@ -386,8 +386,16 @@ pub const Client = struct {
     /// Allocate a TSG / channel group (KEPLER_CHANNEL_GROUP_A) under the device,
     /// bound to `vaspace` and the graphics engine. Free with rmFree(client, device, h).
     pub fn allocTsg(self: *Client, dev: Device, vaspace: sdk.NvHandle) Error!sdk.NvHandle {
-        var p = sdk.TsgAllocParams{ .h_vaspace = vaspace, .engine_type = sdk.NV2080_ENGINE_TYPE_GRAPHICS };
-        return self.t.rmAlloc(dev.client, dev.device, self.t.newHandle(), sdk.KEPLER_CHANNEL_GROUP_A, &p, @sizeOf(sdk.TsgAllocParams));
+        switch (self.abi()) {
+            .open_5xx => {
+                var p = sdk.TsgAllocParams{ .h_vaspace = vaspace, .engine_type = sdk.NV2080_ENGINE_TYPE_GRAPHICS };
+                return self.t.rmAlloc(dev.client, dev.device, self.t.newHandle(), sdk.KEPLER_CHANNEL_GROUP_A, &p, @sizeOf(sdk.TsgAllocParams));
+            },
+            .open_6xx, .unknown => {
+                var p = sdk.TsgAllocParams6xx{ .h_vaspace = vaspace, .engine_type = sdk.NV2080_ENGINE_TYPE_GRAPHICS };
+                return self.t.rmAlloc(dev.client, dev.device, self.t.newHandle(), sdk.KEPLER_CHANNEL_GROUP_A, &p, @sizeOf(sdk.TsgAllocParams6xx));
+            },
+        }
     }
 
     /// Allocate a GPFIFO channel: the ring (`gpfifo_gpu_va`, `gpfifo_entries`)
@@ -424,14 +432,28 @@ pub const Client = struct {
         userd: Memory,
         engine_type: sdk.NvU32,
     ) Error!Channel {
-        var p = sdk.ChannelAllocParams{
-            .gp_fifo_offset = gpfifo_gpu_va,
-            .gp_fifo_entries = gpfifo_entries,
-            .h_vaspace = vaspace,
-            .engine_type = engine_type,
+        const handle = switch (self.abi()) {
+            .open_5xx => blk: {
+                var p = sdk.ChannelAllocParams{
+                    .gp_fifo_offset = gpfifo_gpu_va,
+                    .gp_fifo_entries = gpfifo_entries,
+                    .h_vaspace = vaspace,
+                    .engine_type = engine_type,
+                };
+                p.h_userd_memory[0] = userd.handle;
+                break :blk try self.t.rmAlloc(dev.client, dev.device, self.t.newHandle(), class, &p, @sizeOf(sdk.ChannelAllocParams));
+            },
+            .open_6xx, .unknown => blk: {
+                var p = sdk.ChannelAllocParams6xx{
+                    .gp_fifo_offset = gpfifo_gpu_va,
+                    .gp_fifo_entries = gpfifo_entries,
+                    .h_vaspace = vaspace,
+                    .engine_type = engine_type,
+                };
+                p.h_userd_memory[0] = userd.handle;
+                break :blk try self.t.rmAlloc(dev.client, dev.device, self.t.newHandle(), class, &p, @sizeOf(sdk.ChannelAllocParams6xx));
+            },
         };
-        p.h_userd_memory[0] = userd.handle;
-        const handle = try self.t.rmAlloc(dev.client, dev.device, self.t.newHandle(), class, &p, @sizeOf(sdk.ChannelAllocParams));
         return .{ .handle = handle, .gpfifo_gpu_va = gpfifo_gpu_va, .gpfifo_entries = gpfifo_entries };
     }
 

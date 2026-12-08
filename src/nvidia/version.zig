@@ -33,11 +33,15 @@ pub const Version = struct {
 pub const Abi = enum {
     /// 5xx-series open kernel module (the layouts ported so far, e.g. 595.71).
     open_5xx,
+    /// 6xx-series open kernel module (620.x adds hHandleVASpace to the channel
+    /// alloc params and trailing reserved fields to the TSG params).
+    open_6xx,
     /// Unrecognized version - callers should treat as the newest known with care.
     unknown,
 
     pub fn fromVersion(v: Version) Abi {
         if (v.major >= 500 and v.major < 600) return .open_5xx;
+        if (v.major >= 600 and v.major < 700) return .open_6xx;
         return .unknown;
     }
 };
@@ -50,4 +54,5 @@ test "version parse + abi selection" {
     try std.testing.expectEqual(Abi.open_5xx, Abi.fromVersion(v));
     try std.testing.expect(v.atLeast(595, 0));
     try std.testing.expect(!v.atLeast(600, 0));
+    try std.testing.expectEqual(Abi.open_6xx, Abi.fromVersion(Version.parse("620.85.02").?));
 }
