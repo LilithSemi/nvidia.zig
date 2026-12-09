@@ -1705,9 +1705,12 @@ pub fn initStaticState(s: *threed.Stream, tls_va: u64, cb0_va: u64) void {
     s.m1(0x197c, 0); // SET_CLIP_ID_TEST off
     s.m1(0x192c, 1); // SET_VIEWPORT_SCALE_OFFSET enable
     // SET_VIEWPORT_CLIP_CONTROL: pixel_min/max_z=CLAMP (bits 3, 4), geometry_guardband_z=SCALE_1
-    // (bits 2:1) and geometry_clip=FRUSTUM_XYZ_CLIP (bits 13:11), so the geometry clipper removes
-    // z outside [0, w] before depth bias and the ROP clamp, as nvk does when z clip is on.
+    // (bits 2:1) and geometry_clip=FRUSTUM_XYZ_CLIP (bits 13:11), so the geometry clipper runs before
+    // depth bias and the ROP clamp, as nvk does when z clip is on.
     s.m1(0x193c, 0x18 | (2 << 1) | (3 << 11));
+    // SET_VIEWPORT_Z_CLIP range=ZERO_TO_POSITIVE_W: the clipper keeps 0 <= z <= w. The default range
+    // is -w..w, which lets z < 0 through.
+    s.m1(0x0d7c, 1);
     {
         var i: u32 = 0;
         while (i < 16) : (i += 1) s.m1(0x0e00 + i * 16, 0); // SET_SCISSOR_ENABLE(0..15) off
@@ -2309,4 +2312,7 @@ test "initStaticState clips geometry at z outside [0, w]" {
     const value = buf[at + 1];
     try std.testing.expectEqual(@as(u32, 3), (value >> 11) & 0x7); // geometry_clip FRUSTUM_XYZ_CLIP
     try std.testing.expectEqual(@as(u32, 2), (value >> 1) & 0x3); // geometry_guardband_z SCALE_1
+    const z_header: u32 = (1 << 29) | (1 << 16) | (0x0d7c >> 2);
+    const z_at = std.mem.indexOfScalar(u32, buf[0..s.n], z_header) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(u32, 1), buf[z_at + 1]); // SET_VIEWPORT_Z_CLIP ZERO_TO_POSITIVE_W
 }
