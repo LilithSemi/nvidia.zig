@@ -1704,7 +1704,10 @@ pub fn initStaticState(s: *threed.Stream, tls_va: u64, cb0_va: u64) void {
     s.m1(0x1968, 1); // SET_ZCULL z_enable=1
     s.m1(0x197c, 0); // SET_CLIP_ID_TEST off
     s.m1(0x192c, 1); // SET_VIEWPORT_SCALE_OFFSET enable
-    s.m1(0x193c, 0x18); // SET_VIEWPORT_CLIP_CONTROL pixel_min/max_z=CLAMP
+    // SET_VIEWPORT_CLIP_CONTROL: pixel_min/max_z=CLAMP (bits 3, 4), geometry_guardband_z=SCALE_1
+    // (bits 2:1) and geometry_clip=FRUSTUM_XYZ_CLIP (bits 13:11), so the geometry clipper removes
+    // z outside [0, w] before depth bias and the ROP clamp, as nvk does when z clip is on.
+    s.m1(0x193c, 0x18 | (2 << 1) | (3 << 11));
     {
         var i: u32 = 0;
         while (i < 16) : (i += 1) s.m1(0x0e00 + i * 16, 0); // SET_SCISSOR_ENABLE(0..15) off
@@ -2295,4 +2298,15 @@ test "draw emits topology + begin/end" {
     draw(&s, .triangles, 0, 3);
     try std.testing.expectEqual(@as(u32, 0x1970 >> 2), buf[0] & 0x1fff);
     try std.testing.expectEqual(@as(u32, 4), buf[1]); // triangles topology value
+}
+
+test "initStaticState clips geometry at z outside [0, w]" {
+    var buf: [4096]u32 = undefined;
+    var s = threed.Stream{ .buf = &buf };
+    initStaticState(&s, 0, 0);
+    const header: u32 = (1 << 29) | (1 << 16) | (0x193c >> 2);
+    const at = std.mem.indexOfScalar(u32, buf[0..s.n], header) orelse return error.TestUnexpectedResult;
+    const value = buf[at + 1];
+    try std.testing.expectEqual(@as(u32, 3), (value >> 11) & 0x7); // geometry_clip FRUSTUM_XYZ_CLIP
+    try std.testing.expectEqual(@as(u32, 2), (value >> 1) & 0x3); // geometry_guardband_z SCALE_1
 }
