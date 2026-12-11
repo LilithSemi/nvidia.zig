@@ -28,8 +28,9 @@ pub const Transport = struct {
     /// ABI generation selected from driver_version; switch on this for
     /// version-specific RM layouts/commands.
     abi: version.Abi,
-    /// Monotonic source of unique RM object handles within this client.
-    next_handle: sdk.NvHandle = 0xc1d00000,
+    /// Monotonic source of unique RM object handles within this client. RM
+    /// assigns client handles from 0xc1d00000, so objects start elsewhere.
+    next_handle: sdk.NvHandle = 0x5c000000,
 
     /// Open /dev/nvidiactl and detect the driver version (so version-specific
     /// ABI can be selected before any further RM calls).
@@ -87,12 +88,12 @@ pub const Transport = struct {
         const req = ioctl.iowr(ioctl.NV_ESC_RM_ALLOC, sdk.Os21Params);
         // RM reclaims freed objects (channels, VA mappings, memory) ASYNCHRONOUSLY, so
         // under rapid alloc/free churn a fresh alloc can transiently fail with
-        // NV_ERR_INSUFFICIENT_RESOURCES (0x36) while the kernel is still draining recently
+        // NV_ERR_INSUFFICIENT_RESOURCES (0x1A) while the kernel is still draining recently
         // freed ones. Retry a bounded handful of times with a short backoff: a genuine
         // exhaustion still fails (after ~25 ms total), but a transient shortage clears as
         // reclamation catches up. This keeps a long-running app (and the GPU test suite)
         // from hard-failing on churn instead of a momentary, self-correcting condition.
-        const insufficient_resources: sdk.NvU32 = 0x36;
+        const insufficient_resources: sdk.NvU32 = 0x1A;
         var attempt: u32 = 0;
         while (true) : (attempt += 1) {
             // Reset the in/out fields each attempt: a failed ioctl may have written back
@@ -369,4 +370,9 @@ fn checkVersionFd(fd: sys.fd_t, cmd: sdk.NvU32, ver: []const u8) Error!sdk.RmApi
     const req = ioctl.iowr(ioctl.NV_ESC_CHECK_VERSION_STR, sdk.RmApiVersion);
     sys.ioctl(fd, req, @intFromPtr(&p)) catch return error.IoctlFailed;
     return p;
+}
+
+test "object handles stay out of the rm client handle range" {
+    var t = Transport{ .fd = undefined, .driver_version = undefined, .abi = undefined };
+    try std.testing.expect(t.newHandle() >> 20 != 0xc1d);
 }
