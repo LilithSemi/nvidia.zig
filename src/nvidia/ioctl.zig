@@ -19,6 +19,7 @@ pub const NV_ESC_CHECK_VERSION_STR: u32 = NV_IOCTL_BASE + 10;
 pub const NV_ESC_IOCTL_XFER_CMD: u32 = NV_IOCTL_BASE + 11;
 pub const NV_ESC_ATTACH_GPUS_TO_FD: u32 = NV_IOCTL_BASE + 12;
 pub const NV_ESC_SYS_PARAMS: u32 = NV_IOCTL_BASE + 14;
+pub const NV_ESC_EXPORT_TO_DMABUF_FD: u32 = NV_IOCTL_BASE + 17;
 
 // RM escape numbers use a separate, raw numbering (nv_escape.h), NOT BASE+n.
 pub const NV_ESC_RM_ALLOC_MEMORY: u32 = 0x27;

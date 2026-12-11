@@ -218,6 +218,12 @@ pub const Client = struct {
         self.t.unmapMemory(mapping);
     }
 
+    /// Export `mem` as a dma-buf fd (NV_ESC_EXPORT_TO_DMABUF_FD). The caller
+    /// closes the fd. nvidia-drm and the NVIDIA EGL importer reject this fd.
+    pub fn exportDmaBuf(self: *Client, dev: Device, mem: Memory) Error!std.posix.fd_t {
+        return self.t.exportDmaBuf(dev, mem);
+    }
+
     /// NV_ESC_RM_CONTROL (NVOS54): invoke control `cmd` on `h_object` with the
     /// command-specific `params` block (in/out).
     pub fn control(self: *Client, dev: Device, h_object: sdk.NvHandle, cmd: sdk.NvU32, params: ?*anyopaque, params_size: sdk.NvU32) Error!void {
@@ -941,4 +947,26 @@ test "live: submit a command, the GPU executes it (semaphore release)" {
         if (sem_ptr.* == 0xCAFE) break;
     }
     try std.testing.expectEqual(@as(sdk.NvU32, 0xCAFE), sem_ptr.*);
+}
+
+test "live: exportDmaBuf: vram -> dma-buf fd" {
+    var c = try openOrSkip();
+    defer c.deinit();
+    const dev = c.allocDevice(0) catch |e| switch (e) {
+        error.OpenFailed, error.NoDevice => return error.SkipZigTest,
+        else => return e,
+    };
+    defer c.freeDevice(dev);
+
+    const mem = try c.allocMemory(dev, .vram, 1920 * 1080 * 4);
+    defer c.freeMemory(dev, mem);
+
+    const fd = try c.exportDmaBuf(dev, mem);
+    defer _ = std.os.linux.close(fd);
+
+    var buf: [64]u8 = undefined;
+    var path_buf: [32]u8 = undefined;
+    const path = try std.mem.printSentinel(&path_buf, "/proc/self/fd/{d}", .{fd}, 0);
+    const n = std.os.linux.readlink(path.ptr, &buf, buf.len);
+    try std.testing.expect(std.mem.indexOf(u8, buf[0..n], "dmabuf") != null);
 }

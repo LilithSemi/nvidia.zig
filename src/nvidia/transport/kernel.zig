@@ -280,6 +280,25 @@ pub const Transport = struct {
         return .{ .bytes = ptr[0..mem.size], .fd = fd };
     }
 
+    /// NV_ESC_EXPORT_TO_DMABUF_FD on the device node: wrap one RM memory object
+    /// as a dma-buf and return its fd. The caller closes the fd.
+    pub fn exportDmaBuf(self: *Transport, dev: Device, mem: Memory) Error!sys.fd_t {
+        var p = std.mem.zeroes(sdk.ExportToDmaBufFd);
+        p.fd = -1;
+        p.h_client = dev.client;
+        p.total_objects = 1;
+        p.num_objects = 1;
+        p.total_size = mem.size;
+        p.allow_mmap = 1;
+        p.handles[0] = mem.handle;
+        p.sizes[0] = mem.size;
+        _ = self;
+        const req = ioctl.iowr(ioctl.NV_ESC_EXPORT_TO_DMABUF_FD, sdk.ExportToDmaBufFd);
+        sys.ioctl(dev.node_fd, req, @intFromPtr(&p)) catch return error.IoctlFailed;
+        if (p.status != 0 or p.fd < 0) return error.IoctlFailed;
+        return p.fd;
+    }
+
     /// Unmap a mapping returned by mapMemory (and close its dedicated fd).
     pub fn unmapMemory(self: *Transport, mapping: Mapping) void {
         _ = self;

@@ -46,6 +46,24 @@ pub const RegisterFd = extern struct {
     ctl_fd: i32,
 };
 
+/// nv_ioctl_export_to_dma_buf_fd_t (nv-ioctl.h): NV_ESC_EXPORT_TO_DMABUF_FD turns
+/// RM memory objects into one dma-buf. `fd` is -1 in and the new fd out.
+pub const ExportToDmaBufFd = extern struct {
+    fd: i32,
+    h_client: NvHandle,
+    total_objects: NvU32,
+    num_objects: NvU32,
+    index: NvU32,
+    total_size: u64 align(8),
+    mapping_type: u8,
+    allow_mmap: u8,
+    handles: [dmabuf_max_handles]NvHandle,
+    offsets: [dmabuf_max_handles]u64 align(8),
+    sizes: [dmabuf_max_handles]u64 align(8),
+    status: NvU32,
+};
+pub const dmabuf_max_handles = 128;
+
 /// nv_ioctl_rm_api_version_t (nv-ioctl.h): the NV_ESC_CHECK_VERSION_STR block.
 pub const RmApiVersion = extern struct {
     cmd: NvU32,
@@ -589,6 +607,11 @@ pub const NV01_DEVICE_0: NvV32 = 0x80; // cl0080.h
 pub const NV20_SUBDEVICE_0: NvV32 = 0x2080; // cl2080.h
 
 test "RM struct layouts match the NVIDIA ABI" {
+    try std.testing.expectEqual(@as(usize, 2608), @sizeOf(ExportToDmaBufFd));
+    try std.testing.expectEqual(@as(usize, 24), @offsetOf(ExportToDmaBufFd, "total_size"));
+    try std.testing.expectEqual(@as(usize, 36), @offsetOf(ExportToDmaBufFd, "handles"));
+    try std.testing.expectEqual(@as(usize, 552), @offsetOf(ExportToDmaBufFd, "offsets"));
+    try std.testing.expectEqual(@as(usize, 2600), @offsetOf(ExportToDmaBufFd, "status"));
     try std.testing.expectEqual(@as(usize, 72), @sizeOf(RmApiVersion));
     try std.testing.expectEqual(@as(usize, 32), @sizeOf(Os21Params));
     // p_alloc_parms must sit at offset 16 (8-aligned after four u32s).
